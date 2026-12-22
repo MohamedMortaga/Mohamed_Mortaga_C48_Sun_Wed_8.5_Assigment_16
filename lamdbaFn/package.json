@@ -1,0 +1,8 @@
+{
+  "name": "lamdbafn",
+  "version": "1.0.0",
+  "main": "indx.mjs",
+  "dependencies": {
+    "mongodb": "^7.10.0"
+  }
+}

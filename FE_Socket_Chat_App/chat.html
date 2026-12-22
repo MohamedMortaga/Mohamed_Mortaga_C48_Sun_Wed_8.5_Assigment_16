@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Socket Chat</title>
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <body class="chat-page">
+    <aside class="sidebar">
+      <header class="me">
+        <img id="profileImage" class="avatar" alt="" />
+        <div>
+          <strong id="userName">...</strong>
+          <span id="socketStatus" class="status">connecting</span>
+        </div>
+        <button id="logout" class="ghost" type="button">Log out</button>
+      </header>
+
+      <h2>Friends</h2>
+      <ul id="chatUsers" class="users"></ul>
+
+      <h2>Groups</h2>
+      <ul id="chatGroups" class="users"></ul>
+
+      <form id="openChatForm" class="open-chat">
+        <label for="otherUserId">Chat with user ID</label>
+        <div class="row">
+          <input id="otherUserId" placeholder="User _id" />
+          <button type="submit">Open</button>
+        </div>
+      </form>
+
+      <button id="sayHello" class="ghost" type="button">
+        Test: send "hello"
+      </button>
+    </aside>
+
+    <main class="chat">
+      <header class="chat-header">
+        <strong id="chatTitle">Pick a friend to start chatting</strong>
+      </header>
+
+      <ul id="messages" class="messages"></ul>
+
+      <form id="messageForm" class="composer">
+        <input id="messageInput" placeholder="Type a message" autocomplete="off" disabled />
+        <button id="sendButton" type="submit" disabled>Send</button>
+      </form>
+    </main>
+
+    <section class="log">
+      <h2>Socket log</h2>
+      <ul id="eventLog"></ul>
+    </section>
+
+    <script src="http://localhost:3000/socket.io/socket.io.js"></script>
+    <script src="js/config.js"></script>
+    <script src="js/chat.js"></script>
+  </body>
+</html>

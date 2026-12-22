@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Socket Chat - Login</title>
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <body class="login-page">
+    <form id="loginForm" class="card login-card">
+      <h1>Socket Chat</h1>
+      <p class="muted">Log in with an account from this backend.</p>
+
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="username" required />
+
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" required />
+
+      <button id="login" type="submit">Log in</button>
+      <p id="loginError" class="error" role="alert"></p>
+    </form>
+
+    <script src="js/config.js"></script>
+    <script src="js/index.js"></script>
+  </body>
+</html>

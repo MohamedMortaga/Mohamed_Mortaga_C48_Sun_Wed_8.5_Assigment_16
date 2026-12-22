@@ -1,0 +1,227 @@
+import { Types } from "mongoose";
+import chatRepository, {
+  ChatRepository,
+} from "../../DB/Repository/chat.repository";
+import messageRepository, {
+  MessageRepository,
+} from "../../DB/Repository/message.repository";
+import { HUser } from "../../DB/Model/user.model";
+import userRepository, {
+  UserRepository,
+} from "../../DB/Repository/user.repository";
+import { ChatTypeEnum } from "../../common/enums/chat.enum";
+import {
+  CreateGroupDTO,
+  SendGroupMessageDTO,
+  SendMessageDTO,
+} from "./chat.dto";
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from "../../common/types/exceptions";
+
+export class ChatService {
+  private _chatRepo: ChatRepository;
+  private _messageRepo: MessageRepository;
+  private _userRepo: UserRepository;
+
+  constructor() {
+    this._chatRepo = chatRepository;
+    this._messageRepo = messageRepository;
+    this._userRepo = userRepository;
+  }
+
+  // you can only chat with your friends
+  private _checkFriend(user: HUser, otherUserId: string) {
+    if (!Types.ObjectId.isValid(otherUserId)) {
+      throw new BadRequestException("Invalid user id");
+    }
+    if (user._id.equals(otherUserId)) {
+      throw new BadRequestException("You can't chat with yourself");
+    }
+    const isFriend = (user.friends || []).some((friendId: any) =>
+      new Types.ObjectId(friendId._id ?? friendId).equals(otherUserId),
+    );
+    if (!isFriend) {
+      throw new ForbiddenException("You can only chat with your friends");
+    }
+  }
+
+  // the one private chat between 2 users
+  private _findPrivateChat(userId: Types.ObjectId, otherUserId: string) {
+    return this._chatRepo.findOne({
+      filter: {
+        type: ChatTypeEnum.PRIVATE,
+        participants: {
+          $all: [userId, new Types.ObjectId(otherUserId)],
+          $size: 2,
+        },
+      },
+    });
+  }
+
+  // content and sendTo are already validated (sendMessageSchema)
+  async sendMessage({ content, sendTo }: SendMessageDTO, user: HUser) {
+    this._checkFriend(user, sendTo);
+
+    const receiver = await this._userRepo.findById({ id: sendTo });
+    if (!receiver) {
+      throw new NotFoundException("Receiver Not found");
+    }
+
+    let chat = await this._findPrivateChat(user._id, sendTo);
+    if (!chat) {
+      chat = await this._chatRepo.createOne({
+        doc: {
+          type: ChatTypeEnum.PRIVATE,
+          participants: [user._id, new Types.ObjectId(sendTo)],
+          createdBy: user._id,
+        },
+      });
+    }
+
+    const message = await this._messageRepo.createOne({
+      doc: { chatId: chat._id, content, createdBy: user._id },
+    });
+
+    return { chat, message };
+  }
+
+  // GET /chat?friendId=...&page=1&limit=20 => one page of the conversation.
+  // page 1 is the newest messages; each page is returned oldest first
+  async getChatPrivate(
+    queryData: { friendId: string; page?: number; limit?: number },
+    user: HUser,
+  ) {
+    this._checkFriend(user, queryData.friendId);
+
+    const chat = await this._findPrivateChat(user._id, queryData.friendId);
+    if (!chat) {
+      throw new NotFoundException("chat not found");
+    }
+
+    const page = queryData.page || 1;
+    const limit = queryData.limit || 20;
+
+    const { docs, count } = await this._messageRepo.findAndCountAllDoc({
+      // "chatId" (video has "_id: chat._id", which matches no message)
+      filter: { chatId: chat._id },
+      pagination: { limit, page },
+      options: {
+        sort: { createdAt: -1 },
+        // firstName + lastName: "username" is built from them
+        populate: [
+          { path: "createdBy", select: "firstName lastName profilePicPath" },
+        ],
+      },
+    });
+
+    return {
+      chat,
+      docs: docs.reverse(),
+      count,
+      page,
+      pages: Math.ceil(count / limit),
+    };
+  }
+
+  // POST /chat/create-group => a group with the creator + some of their friends
+  async createGroup(data: CreateGroupDTO, user: HUser) {
+    // no duplicates, and the creator is added below anyway
+    const participantIds = [...new Set(data.participants)].filter(
+      (id) => !user._id.equals(id),
+    );
+    if (!participantIds.length) {
+      throw new BadRequestException("Add at least one friend to the group");
+    }
+
+    // every participant must exist and be a friend of the creator.
+    // findDoc, not findAndCountAllDoc: that paginates (5 by default),
+    // so a group of more than 5 friends would be rejected
+    const participants = await this._userRepo.findDoc({
+      filter: {
+        _id: { $in: participantIds },
+        friends: { $elemMatch: { $eq: user._id } },
+      },
+      projection: { _id: 1 },
+    });
+
+    if ((participants?.length || 0) !== participantIds.length) {
+      throw new NotFoundException("Invalid participants");
+    }
+
+    const group = await this._chatRepo.createOne({
+      doc: {
+        participants: [
+          user._id,
+          ...participantIds.map((id) => new Types.ObjectId(id)),
+        ],
+        createdBy: user._id,
+        groupName: data.groupName,
+        type: ChatTypeEnum.GROUP,
+      },
+    });
+    return group;
+  }
+
+  // the group, only if the user is one of its members
+  async getGroupOfMember(groupId: string, user: HUser) {
+    const chat = await this._chatRepo.findOne({
+      filter: {
+        _id: new Types.ObjectId(groupId),
+        type: ChatTypeEnum.GROUP,
+        participants: { $elemMatch: { $eq: user._id } },
+      },
+    });
+    if (!chat) {
+      throw new NotFoundException("Group not found");
+    }
+    return chat;
+  }
+
+  // socket "sendGroupMessage": only a member of the group can write in it
+  async sendGroupMessage({ content, groupId }: SendGroupMessageDTO, user: HUser) {
+    const chat = await this.getGroupOfMember(groupId, user);
+
+    const message = await this._messageRepo.createOne({
+      doc: { chatId: chat._id, content, createdBy: user._id },
+    });
+
+    return { chat, message };
+  }
+
+  // GET /chat/group?groupId=...&page=1&limit=20 => one page of a group chat.
+  // page 1 is the newest messages; each page is returned oldest first
+  async getGroupChat(
+    queryData: { groupId: string; page?: number; limit?: number },
+    user: HUser,
+  ) {
+    // only members can read the group
+    const group = await this.getGroupOfMember(queryData.groupId, user);
+
+    const page = queryData.page || 1;
+    const limit = queryData.limit || 20;
+
+    const { docs, count } = await this._messageRepo.findAndCountAllDoc({
+      filter: { chatId: group._id },
+      pagination: { limit, page },
+      options: {
+        sort: { createdAt: -1 },
+        populate: [
+          { path: "createdBy", select: "firstName lastName profilePicPath" },
+        ],
+      },
+    });
+
+    return {
+      chat: group,
+      docs: docs.reverse(),
+      count,
+      page,
+      pages: Math.ceil(count / limit),
+    };
+  }
+}
+
+export default new ChatService();
